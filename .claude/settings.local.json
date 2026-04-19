@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -m compileall -q legal_rag tests)",
+      "Bash(python3 *)",
+      "Bash(docker --version)",
+      "Bash(docker compose *)",
+      "Bash(.venv/bin/pip install *)",
+      "Bash(.venv/bin/pip list *)",
+      "Bash(.venv/bin/python -m pytest tests -q)",
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(curl -s http://localhost:6333/)",
+      "Bash(.venv/bin/python *)",
+      "Bash(.venv/bin/uvicorn legal_rag.app:app *)",
+      "Bash(curl -sf http://localhost:8080/healthz)",
+      "Bash(curl -s http://localhost:8080/healthz)",
+      "Bash(break)",
+      "Bash(LEGAL_RAG__AGENT__ENABLE_DEEPAGENT_PLANNER=false .venv/bin/python -m legal_rag.evaluation --set gold)",
+      "Bash(PYTHONPATH=. .venv/bin/python scripts/ragas_from_run.py eval_runs/eval_20260418T221651Z.json)",
+      "Bash(curl -s -X DELETE http://localhost:6333/collections/legal_chunks_v1)",
+      "Bash(docker exec *)"
+    ]
+  }
+}
