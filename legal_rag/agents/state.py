@@ -8,6 +8,7 @@ from typing import Annotated, TypedDict
 from legal_rag.domain import (
     ClassifiedQuery,
     PlannedStep,
+    QueryPlan,
     RetrievedChunk,
     SynthesizedAnswer,
     VerificationReport,
@@ -21,7 +22,10 @@ class AgentState(TypedDict, total=False):
 
     # Flow
     classified: ClassifiedQuery
+    # Legacy planner-step list (left for compatibility; not populated today).
     plan: list[PlannedStep]
+    # Decomposer output: parallel sub-queries executed by the dispatcher.
+    query_plan: QueryPlan
 
     # Fan-in: multiple sub-agents append evidence concurrently. The reducer
     # in ``legal_rag.domain.models.merge_retrieved`` deduplicates by chunk_id
@@ -37,6 +41,9 @@ class AgentState(TypedDict, total=False):
     # Guardrail bookkeeping
     refusal: str | None
     refusal_reason: str | None
+
+    # Retry feedback: verifier rejection reasons forwarded to the next synthesis.
+    verification_feedback: str | None
 
     # Observability
     trace_id: str

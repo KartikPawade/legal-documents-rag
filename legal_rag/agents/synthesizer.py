@@ -37,6 +37,7 @@ async def synthesize(
     question: str,
     query_kind: str,
     evidence: list[RetrievedChunk],
+    verification_feedback: str | None = None,
 ) -> SynthesizedAnswer:
     if not evidence:
         return SynthesizedAnswer(
@@ -65,8 +66,14 @@ async def synthesize(
 
     model = get_chat_model("worker")
 
+    feedback_block = (
+        f"\n\nVerifier feedback from previous attempt (fix these before re-answering):\n{verification_feedback}"
+        if verification_feedback
+        else ""
+    )
     prompt = (
         SYNTHESIS_PROMPT
+        + feedback_block
         + f"\n\nQuestion ({query_kind}):\n{question}\n\n"
         + "Evidence pool:\n"
         + _format_evidence(evidence)

@@ -80,6 +80,11 @@ class DocumentMetadata(_Frozen):
     source_url: str | None = None
     source_path: str | None = None
     mime_type: str = "application/octet-stream"
+    # Factual 1-sentence summary (≤200 chars) generated at ingest.
+    # Prefixed into chunk.embed_text at ingest so chunks from different
+    # docs with identical boilerplate (statute quotes, Rule 10b-5 text)
+    # embed distinctly — halves Document Retrieval Mismatch per Stanford.
+    doc_summary: str = ""
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -146,11 +151,29 @@ class EnrichedDocument(_Frozen):
 
 
 class Chunk(_Frozen):
-    """The final retrievable unit written to Qdrant + Postgres."""
+    """The final retrievable unit written to Qdrant + Postgres.
+
+    Parent/child model:
+      * ``chunk_level == 0``: PARENT / leaf chunk. Returned to the synthesizer.
+        If it has children (chunk_level=1 chunks pointing at it), it is NOT
+        embedded in Qdrant — the children carry the dense vectors.
+      * ``chunk_level == 1``: CHILD. Small (~250 tok) retrieval-time chunk.
+        Embedded in Qdrant. At retrieval time the hybrid retriever replaces
+        each child hit with its parent for synthesis.
+      * ``parent_chunk_id``: None for top-level parents; set to the parent's
+        chunk_id for children.
+
+    Standalone short chunks (section body ≤ child target) live as parents
+    with no children; they are embedded directly.
+    """
 
     chunk_id: str
     doc_id: str
     text: str
+    # Index-time representation. Built as:
+    #   doc_summary + " | " + contextual_prefix + chunk_text
+    # Falls back to ``text`` when empty.
+    embed_text: str = ""
     section_path: tuple[str, ...]
     zone: ChunkZone
     page_start: NonNegativeInt
@@ -165,6 +188,10 @@ class Chunk(_Frozen):
     citations: tuple[Citation, ...] = ()
     metadata: DocumentMetadata
     schema_version: int
+    # --- parent/child indexing ---
+    parent_chunk_id: str | None = None   # set on children, None on parents
+    chunk_level: int = 0                 # 0 = parent/leaf, 1 = child
+    is_proposition: bool = False         # load-bearing HELD/conclude sentence
 
 
 class Document(_Frozen):
@@ -218,6 +245,41 @@ class ClassifiedQuery(_Frozen):
     parties_of_interest: tuple[PartyRole, ...] = ()
     case_names: tuple[str, ...] = ()
     reasoning: str | None = None
+
+
+# --- Planner: decomposed sub-queries + plan ---------------------------------
+
+
+class SubQuery(_Frozen):
+    """A single sub-question produced by the decomposer.
+
+    Carries retrieval hints (filter fields) so the executor can scope the
+    search. An empty hint = no filter applied for that field. Keep the text
+    self-contained — the executor embeds ``text`` directly, without the
+    surrounding question context.
+    """
+
+    text: str
+    # Retrieval scope hints (push-down filters). All optional.
+    case_name: str | None = None
+    party_role: PartyRole | None = None
+    doc_type: DocumentType | None = None
+    section_path_prefix: tuple[str, ...] | None = None
+    # Execution strategy: "hybrid" (default), "multi_hop" (walk citation
+    # graph), or "aggregative" (corpus-wide). Planner picks.
+    strategy: str = "hybrid"
+    # Planner's rationale — useful for debugging and verifier feedback.
+    rationale: str | None = None
+    # Retrieval width for this sub-query.
+    top_k: NonNegativeInt = 6
+
+
+class QueryPlan(_Frozen):
+    """Output of the decomposer. Drives parallel sub-agent execution."""
+
+    sub_queries: tuple[SubQuery, ...]
+    # One-line planner rationale for traces.
+    notes: str | None = None
 
 
 class PlannedStep(_Frozen):

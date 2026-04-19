@@ -18,7 +18,15 @@
       "Bash(LEGAL_RAG__AGENT__ENABLE_DEEPAGENT_PLANNER=false .venv/bin/python -m legal_rag.evaluation --set gold)",
       "Bash(PYTHONPATH=. .venv/bin/python scripts/ragas_from_run.py eval_runs/eval_20260418T221651Z.json)",
       "Bash(curl -s -X DELETE http://localhost:6333/collections/legal_chunks_v1)",
-      "Bash(docker exec *)"
+      "Bash(docker exec *)",
+      "WebSearch",
+      "WebFetch(domain:platform.openai.com)",
+      "Bash(tee eval_runs/gold_v2_no_prefix.log)",
+      "WebFetch(domain:blog.voyageai.com)",
+      "WebFetch(domain:www.anthropic.com)",
+      "WebFetch(domain:arxiv.org)",
+      "Bash(tee /tmp/trace_single.log)",
+      "Bash(tee eval_runs/gold_v2_after_cleanup.log)"
     ]
   }
 }

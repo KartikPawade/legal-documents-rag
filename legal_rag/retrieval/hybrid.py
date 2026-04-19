@@ -27,6 +27,15 @@ class HybridRetriever:
     vector_store: VectorStore
     embedder: VoyageEmbedder
     reranker: Reranker
+    # Optional small-to-big expander. When set, any chunks returned to callers
+    # that are children (chunk_level=1) are replaced with their parent chunk
+    # (fetched from Postgres). Retrieval stays precise; synthesis sees context.
+    parent_expander: "object | None" = None
+
+    async def _expand(self, hits: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        if not hits or self.parent_expander is None:
+            return hits
+        return await self.parent_expander.expand(hits)
 
     async def retrieve(
         self,
@@ -53,7 +62,8 @@ class HybridRetriever:
         """Convenience for agent tools: always hybrid, respect filters."""
         s = get_settings().retrieval
         qfilter = to_qdrant_filter(filters)
-        return await self._hybrid(query, s, qfilter, top_k)
+        hits = await self._hybrid(query, s, qfilter, top_k)
+        return await self._expand(hits)
 
     async def retrieve_candidates(
         self, query: str, filters: RetrievalFilters, top_n: int | None = None
@@ -98,9 +108,10 @@ class HybridRetriever:
         if not doc_ids:
             return []
         qvec = await self.embedder.embed_query(query)
-        return await self.vector_store.search_by_doc_ids(
+        hits = await self.vector_store.search_by_doc_ids(
             query_vector=qvec, doc_ids=doc_ids, top_k=top_k
         )
+        return await self._expand(hits)
 
     async def rerank(
         self, query: str, candidates: list[RetrievedChunk], top_n: int
@@ -109,9 +120,10 @@ class HybridRetriever:
         they assembled from multiple retrieval calls."""
         if not candidates:
             return []
-        return await self.reranker.rerank(
+        reranked = await self.reranker.rerank(
             query=query, candidates=candidates, top_n=top_n
         )
+        return await self._expand(reranked)
 
     # --- strategy impls ----------------------------------------------
 
@@ -138,20 +150,22 @@ class HybridRetriever:
         reranked = await self.reranker.rerank(
             query=query, candidates=fused, top_n=min(top_k, s.final_top_k)
         )
-        return reranked
+        return await self._expand(reranked)
 
     async def _dense_only(self, query: str, k: int, qfilter, top_k: int) -> list[RetrievedChunk]:
         qvec = await self.embedder.embed_query(query)
         hits = await self.vector_store.search_dense(
             query_vector=qvec, top_k=k, qdrant_filter=qfilter
         )
-        return await self.reranker.rerank(query=query, candidates=hits, top_n=top_k)
+        reranked = await self.reranker.rerank(query=query, candidates=hits, top_n=top_k)
+        return await self._expand(reranked)
 
     async def _sparse_only(self, query: str, k: int, qfilter, top_k: int) -> list[RetrievedChunk]:
         hits = await self.vector_store.search_sparse(
             query_text=query, top_k=k, qdrant_filter=qfilter
         )
-        return await self.reranker.rerank(query=query, candidates=hits, top_n=top_k)
+        reranked = await self.reranker.rerank(query=query, candidates=hits, top_n=top_k)
+        return await self._expand(reranked)
 
     async def _sanity_probe(self, query: str, k: int, qfilter) -> list[RetrievedChunk]:
         """Used by the unanswerable path — only returns if there's anything plausible."""
@@ -159,7 +173,7 @@ class HybridRetriever:
         hits = await self.vector_store.search_dense(
             query_vector=qvec, top_k=min(k, 5), qdrant_filter=qfilter
         )
-        return hits
+        return await self._expand(hits)
 
 
 # --- RRF ----------------------------------------------------------------

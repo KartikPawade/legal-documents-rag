@@ -1,4 +1,4 @@
-"""Convenience: ingest everything under data/raw/ using the default pipeline."""
+"""Convenience: ingest everything under data/raw/ using the production pipeline."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import logging
 from pathlib import Path
 
 from legal_rag.embeddings import get_embedder
-from legal_rag.ingestion.pipeline import IngestionPipeline, _iter_sources
+from legal_rag.ingestion import IngestionPipeline
+from legal_rag.ingestion.pipeline import _iter_sources
 from legal_rag.storage import InMemoryCitationGraph, PostgresDocumentStore, QdrantChunkStore
 
 

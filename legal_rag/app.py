@@ -125,7 +125,13 @@ async def lifespan(app: FastAPI):
     log.info("citation_graph_hydrated", extra={"edges": edges_loaded})
     embedder = get_embedder()
     reranker = default_reranker()
-    retriever = HybridRetriever(vector_store=qdrant, embedder=embedder, reranker=reranker)
+    from legal_rag.retrieval.parent_expander import ParentExpander
+    retriever = HybridRetriever(
+        vector_store=qdrant,
+        embedder=embedder,
+        reranker=reranker,
+        parent_expander=ParentExpander(postgres=postgres),
+    )
 
     # Load corpus anchors once at startup so the retrieval layer can resolve
     # question-level entity mentions without a Postgres round-trip per query.

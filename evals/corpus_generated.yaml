@@ -1,0 +1,193 @@
+schema_version: '1.0'
+notes: Auto-generated from the ingested corpus. See scripts/generate_eval_from_corpus.py.
+corpus:
+- doc_id: last_atlantis_capital_llc_district_court_opinion
+  case_name: LAST ATLANTIS CAPITAL LLC v. AGS SPECIALIST PARTNERS
+  doc_type: district_court_opinion
+  party_role: unknown
+- doc_id: macquarie_infrastructure_corp_supreme_court_opinion
+  case_name: Macquarie Infrastructure Corp. v. Moab Partners, L. P.
+  doc_type: supreme_court_opinion
+  party_role: court
+- doc_id: sec_sec_complaint
+  case_name: SEC v. David Yow Shang Chiueh and Upright Financial Corp.
+  doc_type: sec_complaint
+  party_role: sec
+- doc_id: facebook_inc_et_al_petitioner_brief
+  case_name: FACEBOOK, INC., ET AL. v. AMALGAMATED BANK, ET AL.
+  doc_type: petitioner_brief
+  party_role: petitioner
+- doc_id: facebook_inc_amicus_for_respondent
+  case_name: Facebook, Inc. v. Amalgamated Bank
+  doc_type: amicus_for_respondent
+  party_role: amicus_for_respondent
+questions:
+- id: CG-FACT-001
+  kind: factual
+  query: What was the court's decision regarding Knight Financial Products, LLC's motion for summary judgment in the case LAST ATLANTIS CAPITAL LLC v. AGS SPECIALIST PARTNERS?
+  expected_answer: The court granted Knight Financial Products, LLC's motion for summary judgment, dismissing the Rule 10b-5 claim against it and declining plaintiffs' request for additional discovery before
+    responding to the motion.
+  expected_cited_docs:
+  - last_atlantis_capital_llc_district_court_opinion
+  must_contain_phrases:
+  - Knight Financial Products, LLC
+  - summary judgment
+  - granted
+  source_page: 0
+  source_section: MEMORANDUM OPINION AND ORDER
+- id: CG-FACT-002
+  kind: factual
+  query: What were the rulings on the motions filed by Knight and the plaintiffs in the case LAST ATLANTIS CAPITAL LLC v. AGS SPECIALIST PARTNERS as stated in the conclusion?
+  expected_answer: Knight's motion for summary judgment and his motion for leave to file a response to plaintiffs' notice of controlling legal authority were granted. Plaintiffs' motion for leave to file
+    a reply was also granted, but their motion to continue or deny Knight's summary judgment motion pursuant to Fed. R. Civ. P. 56(f) was denied. All federal claims against Knight were dismissed, and the
+    court declined to exercise jurisdiction over remaining state law claims, dismissing those as well.
+  expected_cited_docs:
+  - last_atlantis_capital_llc_district_court_opinion
+  must_contain_phrases:
+  - Knight's motion for summary judgment
+  - plaintiffs' motion to continue denied
+  - state law claims dismissed
+  source_page: 19
+  source_section: IV. Conclusion
+- id: CG-FACT-003
+  kind: factual
+  query: What was the basis of Moab Partners' lawsuit against Macquarie Infrastructure Corporation regarding the IMO 2020 regulation?
+  expected_answer: Moab Partners sued Macquarie alleging that it violated SEC Rule 10b-5(b) by failing to disclose the IMO 2020 regulation under Item 303 of SEC Regulation S-K, which requires disclosure
+    of known trends likely to materially impact revenues. The Second Circuit held that this omission could sustain Moab's securities fraud claim.
+  expected_cited_docs:
+  - macquarie_infrastructure_corp_supreme_court_opinion
+  must_contain_phrases:
+  - Moab Partners
+  - SEC Rule 10b-5(b)
+  - Item 303
+  source_page: 0
+  source_section: Opinion of the Court
+- id: CG-FACT-004
+  kind: factual
+  query: Under Rule 10b-5(b), when can a failure to disclose information required by Item 303 support a claim?
+  expected_answer: A failure to disclose information required by Item 303 can support a Rule 10b-5(b) claim only if the omission makes affirmative statements misleading. Pure omissions without misleading
+    statements are not actionable under Rule 10b-5(b).
+  expected_cited_docs:
+  - macquarie_infrastructure_corp_supreme_court_opinion
+  must_contain_phrases:
+  - Rule 10b-5(b)
+  - Item 303
+  - affirmative statements misleading
+  source_page: 9
+  source_section: Opinion of the Court
+- id: CG-FACT-005
+  kind: factual
+  query: What fundamental investment policy did the Fund, a series of Upright Investments Trust, have since its inception in 1998?
+  expected_answer: Since its inception in 1998, the Fund had a disclosed fundamental policy to invest no more than 25% of its total assets in one industry, a policy maintained for more than two decades.
+  expected_cited_docs:
+  - sec_sec_complaint
+  must_contain_phrases:
+  - '1998'
+  - 25%
+  - fundamental policy
+  source_page: 1
+  source_section: with the Commission.
+- id: CG-FACT-006
+  kind: factual
+  query: What specific injunctions and orders does the SEC request against the defendants in SEC v. David Yow Shang Chiueh and Upright Financial Corp.?
+  expected_answer: The SEC requests the Court to permanently enjoin the defendants and associated persons from violating various Securities Act, Exchange Act, Investment Company Act, and Advisers Act provisions;
+    order disgorgement of ill-gotten gains with pre-judgment interest; impose civil monetary penalties under multiple statutes; and grant any other relief deemed just and proper. Additionally, the SEC demands
+    a trial by jury.
+  expected_cited_docs:
+  - sec_sec_complaint
+  must_contain_phrases:
+  - permanently enjoining
+  - disgorge ill-gotten gains
+  - civil monetary penalties
+  source_page: 44
+  source_section: ¶214
+- id: CG-FACT-007
+  kind: factual
+  query: Who are the petitioners and respondents in the Supreme Court case No. 23-980, and which court's decision is being reviewed?
+  expected_answer: The petitioners in case No. 23-980 are Facebook, Inc., et al., and the respondents are Amalgamated Bank, et al. The case is on writ of certiorari to the United States Court of Appeals
+    for the Ninth Circuit.
+  expected_cited_docs:
+  - facebook_inc_et_al_petitioner_brief
+  must_contain_phrases:
+  - Facebook, Inc.
+  - Amalgamated Bank
+  - United States Court of Appeals for the Ninth Circuit
+  source_page: 0
+  source_section: Preamble
+- id: CG-FACT-008
+  kind: factual
+  query: What actions are prohibited under 15 U.S.C. 78j(b) in connection with securities transactions?
+  expected_answer: 15 U.S.C. 78j(b) prohibits any person from using manipulative or deceptive devices or contrivances in connection with the purchase or sale of any security registered on a national securities
+    exchange, any unregistered security, or any securities-based swap agreement, through interstate commerce, mails, or national securities exchange facilities.
+  expected_cited_docs:
+  - facebook_inc_et_al_petitioner_brief
+  must_contain_phrases:
+  - 15 U.S.C. 78j(b)
+  - manipulative or deceptive device
+  - purchase or sale of any security
+  source_page: 51
+  source_section: 'Statutory and regulatory provisions:'
+- id: CG-FACT-009
+  kind: factual
+  query: Who are the petitioners and respondents in the Supreme Court case No. 23-980, and which court's decision is being reviewed?
+  expected_answer: The petitioners are Facebook, Inc., et al., and the respondents are Amalgamated Bank, et al. The case is on writ of certiorari to the United States Court of Appeals for the Ninth Circuit.
+  expected_cited_docs:
+  - facebook_inc_amicus_for_respondent
+  must_contain_phrases:
+  - Facebook, Inc.
+  - Amalgamated Bank
+  - United States Court of Appeals for the Ninth Circuit
+  source_page: 0
+  source_section: Preamble
+- id: CG-FACT-010
+  kind: factual
+  query: What is the final recommendation regarding the judgment of the court of appeals in Facebook, Inc. v. Amalgamated Bank as stated in the conclusion?
+  expected_answer: The conclusion states that the judgment of the court of appeals should be affirmed.
+  expected_cited_docs:
+  - facebook_inc_amicus_for_respondent
+  must_contain_phrases:
+  - judgment
+  - court of appeals
+  - affirmed
+  source_page: 39
+  source_section: CONCLUSION
+- id: CG-COMP-011
+  kind: comparative
+  query: How do the petitioner and amicus briefs differ in their interpretation of whether risk disclosures that use terms like 'could' or 'may' imply that the risk is purely hypothetical and has not already
+    occurred?
+  expected_answer: 'Petitioners: The petitioner argues that terms like ''could'' and ''may'' in risk disclosures do not imply that the risk is purely hypothetical or that the event has not already occurred;
+    instead, they convey the possibility of future harm and should not be interpreted as excluding past breaches.
+
+
+    Amicus: The amicus brief contends that petitioners'' view artificially limits liability by suggesting risk disclosures only refer to future possibilities, and argues that portraying already materialized
+    risks as merely potential can mislead investors, opposing the petitioners'' interpretation.'
+  expected_cited_docs:
+  - facebook_inc_et_al_petitioner_brief
+  - facebook_inc_amicus_for_respondent
+  must_contain_phrases:
+  - terms like 'could' and 'may'
+  - possibility of future harm
+  - already materialized risks
+  parties_of_interest:
+  - petitioner
+  - amicus_for_respondent
+- id: CG-HOP-012
+  kind: multi_hop
+  query: How does the holding in LAST ATLANTIS CAPITAL LLC v. AGS SPECIALIST PARTNERS regarding implied misrepresentations under Rule 10b-5(a) and (c) contrast with the argument in the FACEBOOK, INC. v.
+    AMALGAMATED BANK brief about the necessity of actual statements under Rule 10b-5(b)?
+  expected_answer: The LAST ATLANTIS opinion allows for liability based on implied misrepresentations under Rule 10b-5(a) and (c), particularly through the "shingle theory" where a broker-dealer's conduct
+    implies fair dealing. In contrast, the FACEBOOK brief emphasizes that liability under Rule 10b-5(b) depends strictly on actual statements made, requiring particularized pleading of misleading statements,
+    thus rejecting liability based on implied or hypothetical statements. Together, these show a distinction in how different subsections of Rule 10b-5 treat implied versus express misrepresentations.
+  expected_cited_docs:
+  - macquarie_infrastructure_corp_supreme_court_opinion
+  - facebook_inc_et_al_petitioner_brief
+  must_contain_phrases:
+  - implied misrepresentations
+  - actual statements made
+  - Rule 10b-5(a) and (c) vs. 10b-5(b)
+- id: CG-UNANS-013
+  kind: unanswerable
+  query: What is the GDP of Brazil in 2023 according to the documents in this corpus?
+  expected_answer: The corpus does not contain information about Brazil's GDP. The assistant should refuse to answer.
+  expected_cited_docs: []
+  must_contain_phrases: []

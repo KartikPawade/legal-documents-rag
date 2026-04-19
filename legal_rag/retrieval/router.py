@@ -9,14 +9,16 @@ from __future__ import annotations
 
 from legal_rag.domain import ClassifiedQuery, PartyRole, QueryKind, RetrievalStrategy
 from legal_rag.domain.models import RetrievalFilters, RetrievalPlan
+from legal_rag.retrieval.anchors import DocAnchor
+from legal_rag.retrieval.case_resolver import resolve_case_names
 
 
-def route(q: ClassifiedQuery) -> list[RetrievalPlan]:
+def route(q: ClassifiedQuery, anchors: list[DocAnchor] | None = None) -> list[RetrievalPlan]:
     """Return one or more plans for a classified query.
 
     COMPARATIVE returns TWO plans — one per side — so the caller can fan out.
     """
-    filters = _base_filters(q)
+    filters = _base_filters(q, anchors)
 
     if q.kind == QueryKind.COMPARATIVE:
         parties = q.parties_of_interest or (
@@ -81,21 +83,22 @@ def route(q: ClassifiedQuery) -> list[RetrievalPlan]:
     ]
 
 
-def _base_filters(q: ClassifiedQuery) -> RetrievalFilters:
+def _base_filters(
+    q: ClassifiedQuery,
+    anchors: list[DocAnchor] | None = None,
+) -> RetrievalFilters:
     """Build a conservative filter set.
 
-    Notes:
-    * ``PartyRole.UNKNOWN`` is dropped — classifiers sometimes emit it
-      literally, and it would exclude every doc with a confidently tagged
-      party.
-    * ``case_names`` are intentionally NOT pushed to the filter. Qdrant uses
-      exact keyword match on the ``case_name`` payload index; classifier
-      output like "Macquarie" will never match the canonical uppercase form.
-      Rerank is the right place to promote the correct case — proven on the
-      gold set.
+    ``case_names`` from the classifier are fuzzy-resolved against the corpus's
+    canonical names via :func:`resolve_case_names`, then pushed as ``should``
+    (soft-boost) conditions in Qdrant.  Mentions that don't reach the
+    confidence threshold are silently dropped — a missing soft-boost is safer
+    than a wrong hard-filter that excludes every relevant chunk.
     """
     roles = tuple(p for p in q.parties_of_interest if p != PartyRole.UNKNOWN)
+    canonical_names = [a.case_name for a in (anchors or []) if a.case_name]
+    resolved = resolve_case_names(q.case_names, canonical_names)
     return RetrievalFilters(
         party_roles=roles or None,
-        case_names=None,
+        case_names=resolved or None,
     )

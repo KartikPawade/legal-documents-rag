@@ -25,21 +25,40 @@ class MetricResult:
 def citation_accuracy(
     synth: SynthesizedAnswer, evidence_texts_by_id: dict[str, str]
 ) -> MetricResult:
-    """Strict: every cited chunk_id must exist in the evidence pool."""
+    """Per-claim minimum: a claim passes only if ALL its cited chunk_ids exist.
+
+    Per-cite averaging masked fabricated ids — one real id out of five would
+    score 0.8.  Here a single missing id fails the whole claim.
+    """
     if synth.refusal:
         return MetricResult(name="citation_accuracy", value=1.0, details={"refused": True})
     if not synth.claims:
         return MetricResult(name="citation_accuracy", value=0.0, details={})
 
-    total = 0
-    ok = 0
-    for claim in synth.claims:
-        for cid in claim.supporting_chunk_ids:
-            total += 1
-            if cid in evidence_texts_by_id:
-                ok += 1
-    value = ok / total if total else 0.0
-    return MetricResult(name="citation_accuracy", value=value, details={"cited": total, "ok": ok})
+    passed = 0
+    failed_claims: list[int] = []
+    hallucinated_ids: list[str] = []
+    for idx, claim in enumerate(synth.claims):
+        if not claim.supporting_chunk_ids:
+            failed_claims.append(idx)
+            continue
+        bad = [cid for cid in claim.supporting_chunk_ids if cid not in evidence_texts_by_id]
+        if bad:
+            failed_claims.append(idx)
+            hallucinated_ids.extend(bad)
+        else:
+            passed += 1
+    value = passed / len(synth.claims)
+    return MetricResult(
+        name="citation_accuracy",
+        value=value,
+        details={
+            "total_claims": len(synth.claims),
+            "passed": passed,
+            "failed_claims": failed_claims,
+            "hallucinated_ids": hallucinated_ids,
+        },
+    )
 
 
 # --- refusal ---------------------------------------------------------------

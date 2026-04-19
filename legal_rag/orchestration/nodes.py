@@ -54,104 +54,118 @@ async def node_classify(state: AgentState, config: RunnableConfig) -> dict[str, 
 
 
 async def node_plan(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Placeholder planner. Router-driven today; DeepAgent-driven tomorrow.
+    """LLM decomposer.
 
-    Keeps the graph topology stable while we swap the planner implementation.
+    Pulls the corpus directory (case_name + doc_type + party_role +
+    doc_summary per ingested document) from Postgres and asks the planner
+    LLM to decompose the question into 1–4 focused sub-queries.
+    Deterministic fallback (single sub-query = original question) on LLM
+    failure or when credentials are missing.
     """
+    from legal_rag.agents.decomposer import decompose
+
     classified: ClassifiedQuery = state["classified"]
-    return {"plan": [], "classified": classified}
+    deps = _deps(config)
+    postgres = deps.get("postgres")
+
+    # Directory is optional: tests / minimal deps skip it and the planner
+    # falls back to a single-sub-query plan using only classifier hints.
+    directory: list[dict] = []
+    if postgres is not None:
+        try:
+            directory = await postgres.list_doc_anchors()
+            directory = await _enrich_directory(postgres, directory)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("directory_fetch_failed", extra={"err": str(exc)})
+            directory = []
+
+    query_plan = await decompose(
+        question=state["question"],
+        classified=classified,
+        corpus_directory=directory,
+    )
+    log.info(
+        "plan_built",
+        extra={
+            "n_sub": len(query_plan.sub_queries),
+            "first_sub_text": (
+                query_plan.sub_queries[0].text[:120] if query_plan.sub_queries else ""
+            ),
+        },
+    )
+    return {"query_plan": query_plan}
+
+
+async def _enrich_directory(postgres, base: list[dict]) -> list[dict]:
+    """Add doc_type, party_role, doc_summary to each directory row."""
+    if not base:
+        return base
+    from sqlalchemy import text as sql_text
+    async with postgres._engine.connect() as conn:
+        rows = (await conn.execute(sql_text(
+            "SELECT doc_id, doc_type, party_role, doc_summary FROM documents"
+        ))).fetchall()
+    extra = {r[0]: {"doc_type": r[1], "party_role": r[2], "doc_summary": r[3] or ""} for r in rows}
+    out = []
+    for d in base:
+        merged = dict(d)
+        merged.update(extra.get(d.get("doc_id"), {}))
+        out.append(merged)
+    return out
 
 
 async def node_dispatch(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Gather evidence.
+    """Execute the QueryPlan: spawn one sub-agent per sub-query in parallel.
 
-    Two paths, selected by :attr:`AgentSettings.enable_deepagent_planner`:
+    Each sub-agent runs a hybrid retrieval scoped by its sub-query's filter
+    hints (case_name / party_role / doc_type / section_path_prefix) using
+    ``SubQuery.text`` as the embedding target — NOT the original question.
+    Evidence is deduplicated by chunk_id (best-score-wins) before synthesis.
 
-    1. **Router-driven** (default). Deterministic, cheap, fast. Good for
-       simple / known query shapes. See :func:`legal_rag.agents.sub_agents.dispatch`.
-    2. **DeepAgent-driven**. Autonomous planning: the LLM picks and invokes
-       sub-agents through the ``task`` tool, can use scratch FS + a todo list
-       to handle multi-step queries and replan between steps. See
-       :mod:`legal_rag.agents.planner`.
+    Fallback chain:
+      1. If ``query_plan`` is present, run the parallel executor.
+      2. If that yields zero evidence, fall back to the deterministic
+         router dispatch (:func:`legal_rag.agents.sub_agents.dispatch`) so we
+         never hit the synthesizer with an empty pool.
     """
+    from legal_rag.agents.executor import execute_plan
+
     classified: ClassifiedQuery = state["classified"]
     deps = _deps(config)
     anchors = deps.get("anchors") or []
+    retriever = deps["retriever"]
+    graph = deps["graph"]
 
-    settings = get_settings()
-    if settings.agent.enable_deepagent_planner:
-        try:
-            evidence = await _deepagent_gather(
-                question=state["question"],
-                classified=classified,
-                deps=deps,
-                config=config,
-                timeout_s=settings.agent.deepagent_timeout_s,
-            )
-            if evidence:
-                return {"evidence": evidence}
-            log.warning("deepagent_returned_no_evidence_falling_back_to_router")
-        except Exception as exc:  # noqa: BLE001
-            log.exception("deepagent_failed_falling_back_to_router", extra={"err": str(exc)})
+    # Primary path: run the decomposer's sub-queries in parallel.
+    query_plan = state.get("query_plan")
+    if query_plan is not None and query_plan.sub_queries:
+        merged, per_sq = await execute_plan(
+            plan=query_plan,
+            classified=classified,
+            retriever=retriever,
+            graph=graph,
+            anchors=anchors,
+        )
+        log.info(
+            "dispatch_executor_done",
+            extra={
+                "n_sub": len(per_sq),
+                "per_sq_counts": [len(r.chunks) for r in per_sq],
+                "merged": len(merged),
+            },
+        )
+        if merged:
+            return {"evidence": merged}
+        log.warning("executor_returned_no_evidence_falling_back_to_router")
 
+    # Safety net: deterministic router dispatch.
     evidence = await dispatch(
         query=classified,
-        retriever=deps["retriever"],
-        graph=deps["graph"],
+        retriever=retriever,
+        graph=graph,
         anchors=anchors,
     )
     return {"evidence": evidence}
-
-
-async def _deepagent_gather(
-    *,
-    question: str,
-    classified: ClassifiedQuery,
-    deps: dict[str, Any],
-    config: RunnableConfig,
-    timeout_s: float,
-) -> list:
-    """Invoke the DeepAgent planner and drain the evidence collector."""
-    import asyncio
-
-    from langchain_core.messages import HumanMessage
-
-    from legal_rag.agents.planner import build_planner_agent
-
-    agent = build_planner_agent()
-    collector: list = []
-
-    # Construct a concrete config for the agent: it inherits deps so our
-    # tools still find them, plus the evidence_collector where retrieval
-    # tools will push RetrievedChunk instances.
-    agent_config = {
-        "configurable": {
-            **((config or {}).get("configurable", {}) or {}),
-            "deps": deps,
-            "evidence_collector": collector,
-            # Don't propagate a thread_id into the sub-runtime — let it be its own.
-        },
-        "recursion_limit": 40,
-    }
-
-    prompt = (
-        f"User question (classified as {classified.kind.value}): {question}\n\n"
-        "Decide which sub-agent(s) to invoke via the `task` tool. Focus on "
-        "retrieving evidence; do NOT try to write the final answer yourself. "
-        "Stop as soon as you have enough grounded passages."
-    )
-
-    await asyncio.wait_for(
-        agent.ainvoke(
-            {"messages": [HumanMessage(content=prompt)]},
-            config=agent_config,
-        ),
-        timeout=timeout_s,
-    )
-
-    # Deduplicate by chunk_id, preferring higher-scoring copies.
-    from legal_rag.domain.models import merge_retrieved
-    return merge_retrieved([], collector)
 
 
 async def node_synthesize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -161,18 +175,51 @@ async def node_synthesize(state: AgentState, config: RunnableConfig) -> dict[str
         question=state["question"],
         query_kind=classified.kind.value,
         evidence=evidence,
+        verification_feedback=state.get("verification_feedback"),
     )
     return {"synth": synth}
 
 
 async def node_verify(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     synth: SynthesizedAnswer = state["synth"]
-    report = await verify(synth, state.get("evidence", []))
-    return {"verification": report}
+    evidence = state.get("evidence", [])
+    report = await verify(synth, evidence)
+
+    valid_ids = {rc.chunk.chunk_id for rc in evidence}
+
+    # Rescue partially-bad claims: strip only the fabricated chunk_ids and keep
+    # the claim if ≥1 valid cite remains. Dropping the whole claim for one bad
+    # id over-penalises RAGAS faithfulness (removes numerator) without fixing
+    # the underlying hallucination.  Only discard claims with zero valid cites.
+    clean_claims: list = []
+    for cv, claim in zip(report.claims, synth.claims):
+        if cv.grounded:
+            clean_claims.append(claim)
+        elif cv.reason and "fabricated_chunk_ids" in cv.reason:
+            good = tuple(cid for cid in claim.supporting_chunk_ids if cid in valid_ids)
+            if good:
+                clean_claims.append(claim.model_copy(update={"supporting_chunk_ids": good}))
+            # else: zero valid cites — drop entirely
+        # LLM-judged ungrounded: drop entirely
+    synth = synth.model_copy(update={"claims": tuple(clean_claims)})
+
+    return {"verification": report, "synth": synth}
 
 
 async def node_retry_bump(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    return {"retries": state.get("retries", 0) + 1}
+    report = state.get("verification")
+    feedback: str | None = None
+    if report is not None:
+        reasons = [
+            f"claim {cv.claim_index}: {cv.reason}"
+            for cv in report.claims
+            if not cv.grounded and cv.reason
+        ]
+        if reasons:
+            feedback = "Previous synthesis was rejected. Ungrounded claims:\n" + "\n".join(reasons)
+        elif report.notes:
+            feedback = f"Previous synthesis was rejected: {report.notes}"
+    return {"retries": state.get("retries", 0) + 1, "verification_feedback": feedback}
 
 
 async def node_output_guardrail(state: AgentState, config: RunnableConfig) -> dict[str, Any]:

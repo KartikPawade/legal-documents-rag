@@ -1,6 +1,5 @@
-"""Agent layer: state, tools, classifier, planner, sub-agents, verifier."""
+"""Agent layer: classifier → decomposer → parallel executor → synthesize → verify."""
 
 from legal_rag.agents.state import AgentState
-from legal_rag.agents.tools import build_tools
 
-__all__ = ["AgentState", "build_tools"]
+__all__ = ["AgentState"]

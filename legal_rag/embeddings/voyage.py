@@ -14,12 +14,28 @@ from typing import Literal
 
 from tenacity import (
     AsyncRetrying,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
 
 from legal_rag.config import get_settings
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Retry only on genuinely transient failures, not 4xx auth/bad-request errors."""
+    if isinstance(exc, TimeoutError):
+        return True
+    try:
+        import httpx
+        if isinstance(exc, httpx.TimeoutException):
+            return True
+        if isinstance(exc, httpx.HTTPStatusError):
+            return exc.response.status_code in (429, 500, 502, 503, 504)
+    except ImportError:
+        pass
+    msg = str(exc).lower()
+    return "rate" in msg or "timeout" in msg or "503" in msg
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +89,7 @@ class VoyageEmbedder:
         async for attempt in AsyncRetrying(
             stop=stop_after_attempt(3),
             wait=wait_exponential(multiplier=1, min=1, max=8),
-            retry=retry_if_exception_type(Exception),
+            retry=retry_if_exception(_is_transient),
             reraise=True,
         ):
             with attempt:

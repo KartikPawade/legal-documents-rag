@@ -70,17 +70,10 @@ class RetrievalSettings(BaseSettings):
 
 
 class AgentSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore")
     max_turns: int = 12
     max_retries_on_verifier_fail: int = 1
     enable_checkpointer: bool = True
-    # When True, the graph invokes a DeepAgent planner that chooses and
-    # dispatches sub-agents autonomously. When False, a deterministic
-    # router-driven dispatcher runs (faster, cheaper, same evidence quality
-    # for simple queries). See SPEC §6.2.
-    enable_deepagent_planner: bool = False
-    # DeepAgent planner timeout per run (seconds). The planner can chain
-    # several sub-agent calls; this caps total wall time.
-    deepagent_timeout_s: float = 120.0
 
 
 class IngestionSettings(BaseSettings):
@@ -95,6 +88,19 @@ class IngestionSettings(BaseSettings):
     ocr_fallback_threshold_chars: int = 100
     dict_word_ratio_min: float = 0.55
     ingest_concurrency: int = 4
+    # --- parent/child chunk sizing ---
+    # Target size for PARENT chunks (returned to the synthesizer for context).
+    parent_target_tokens: int = 900
+    # Target size for CHILD chunks (what gets dense-embedded and searched).
+    child_target_tokens: int = 250
+    child_overlap_tokens: int = 30
+    # If a section is smaller than this, it becomes a single self-parent chunk
+    # (no children, embedded directly).
+    standalone_max_tokens: int = 450
+    # Whether to run Anthropic-style contextual retrieval (LLM per-chunk context).
+    enable_contextual_retrieval: bool = True
+    # Whether to extract proposition chunks (HELD / We conclude …).
+    enable_proposition_extraction: bool = True
 
 
 class ObservabilitySettings(BaseSettings):

@@ -3,6 +3,16 @@
 Reranking is the single highest-ROI retrieval lever per SPEC §2. Cohere in
 prod, BGE (bge-reranker-v2-m3) for air-gapped / offline. Noop exists for
 tests.
+
+Post-rerank priors: every reranker calls :func:`apply_structural_boosts`
+before returning. The boosts are small (0.05–0.10 on a 0–1 rerank score)
+and encode two prior beliefs about legal corpora:
+
+  * ``is_syllabus=True`` chunks are concise Court-authored holdings — prefer
+    them over brief/amicus paraphrases of the same material.
+  * ``is_proposition=True`` chunks are load-bearing sentences explicitly
+    marked by HELD / "We conclude" / "Question presented". They are the
+    literal answer for most factual questions.
 """
 
 from __future__ import annotations
@@ -16,11 +26,34 @@ from legal_rag.domain import RetrievedChunk
 log = logging.getLogger(__name__)
 
 
+_SYLLABUS_BOOST = 0.08
+_PROPOSITION_BOOST = 0.10
+
+
+def apply_structural_boosts(results: list[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Add small priors for is_syllabus / is_proposition; resort by score."""
+    if not results:
+        return results
+    out: list[RetrievedChunk] = []
+    for rc in results:
+        boost = 0.0
+        if rc.chunk.is_syllabus:
+            boost += _SYLLABUS_BOOST
+        if rc.chunk.is_proposition:
+            boost += _PROPOSITION_BOOST
+        if boost == 0.0:
+            out.append(rc)
+            continue
+        out.append(rc.model_copy(update={"score": rc.score + boost}))
+    out.sort(key=lambda r: r.score, reverse=True)
+    return out
+
+
 class NoopReranker:
     async def rerank(
         self, *, query: str, candidates: list[RetrievedChunk], top_n: int
     ) -> list[RetrievedChunk]:
-        return candidates[:top_n]
+        return apply_structural_boosts(candidates[:top_n])
 
 
 class CohereReranker:
@@ -58,7 +91,7 @@ class CohereReranker:
                     rerank_score=float(r.relevance_score),
                 )
             )
-        return out
+        return apply_structural_boosts(out)
 
 
 class BgeReranker:
@@ -99,7 +132,7 @@ class BgeReranker:
                     rerank_score=float(s),
                 )
             )
-        return out
+        return apply_structural_boosts(out)
 
 
 def default_reranker():

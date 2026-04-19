@@ -202,8 +202,12 @@ async def _run(set_path: Path, out_dir: Path, with_ragas: bool, max_items: int |
     edges_loaded = await graph.hydrate_from_postgres(postgres)
     log.info("citation_graph_hydrated", extra={"edges": edges_loaded})
     embedder = get_embedder()
+    from legal_rag.retrieval.parent_expander import ParentExpander
     retriever = HybridRetriever(
-        vector_store=qdrant, embedder=embedder, reranker=default_reranker()
+        vector_store=qdrant,
+        embedder=embedder,
+        reranker=default_reranker(),
+        parent_expander=ParentExpander(postgres=postgres),
     )
     runtime = build_graph()
 

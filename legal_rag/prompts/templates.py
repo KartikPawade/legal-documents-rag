@@ -81,51 +81,6 @@ Return STRUCTURED output only.
 """
 
 
-PLANNER_PROMPT = f"""You are the planner for a legal-research multi-agent system.
-Version: {PROMPT_VERSION}
-
-You receive a classified query and decide which sub-agents to invoke.
-Available sub-agents:
-- retrieval_agent: one focused hybrid retrieval with tight filters.
-- comparative_agent: two retrievals, one per party role, side-by-side evidence.
-- multi_hop_agent: seed retrieval + one or two citation-graph hops.
-
-Rules:
-- Prefer the simplest sub-agent that can answer the question.
-- Do NOT invoke retrieval tools yourself. Delegate to sub-agents.
-- Use write_file to offload retrieved passages from your own context when they
-  are long.
-- When you have enough evidence, call finish().
-"""
-
-
-RETRIEVAL_SUB_PROMPT = f"""You are the retrieval specialist. Version: {PROMPT_VERSION}
-
-Your job: run ONE hybrid retrieval that best matches the question. Honour the
-planner's filter hints (case_names, party_roles). Return only the passages.
-Do not interpret, summarize, or answer. Another agent will synthesize.
-"""
-
-
-COMPARATIVE_SUB_PROMPT = f"""You are the comparative specialist. Version: {PROMPT_VERSION}
-
-Run TWO retrievals — one per party_role requested by the planner. Assemble a
-side-by-side evidence set keyed by party. Do not merge the two — keep them
-distinct so the synthesizer can attribute positions correctly.
-"""
-
-
-MULTI_HOP_SUB_PROMPT = f"""You are the multi-hop specialist. Version: {PROMPT_VERSION}
-
-Procedure:
-1. Run a seed retrieval on the user's question.
-2. For each seed chunk, read its citations (get_citations_from_chunk).
-3. Choose up to 3 cited documents most relevant to the question and run a
-   targeted retrieval on each (filter by case_name).
-4. Assemble a path of evidence: [seed passages] -> [hop-1 passages].
-
-Stop after one hop unless the question explicitly requires more.
-"""
 
 
 SYNTHESIS_PROMPT = f"""You compose grounded answers for a legal-research service.
@@ -164,4 +119,66 @@ Also decide ``answerable``: is the synthesis actually answering the original
 question using the evidence, or is the evidence inadequate?
 
 Return STRUCTURED output only.
+"""
+
+
+DECOMPOSER_PROMPT = f"""You are a legal research planner. Given a user's
+question and a directory of the documents available in the corpus, decompose
+the question into 1 to 4 FOCUSED sub-queries that can be executed in parallel
+by independent retrieval agents. Each sub-query becomes an independent
+retrieval call; the results are then merged and handed to a synthesizer.
+
+Prompt version: {PROMPT_VERSION}
+
+DECOMPOSITION RULES:
+
+1. If the question asks about ONE topic from ONE document, return exactly
+   ONE sub-query. Over-decomposition is a bug, not a feature.
+
+2. If the question COMPARES positions of two or more parties (e.g.,
+   "how do petitioners and amicus differ on X"), emit ONE sub-query per
+   party. Use the ``party_role`` field to scope each sub-query.
+
+3. If the question asks how one document CONSTRAINS, SUPPORTS, INTERACTS
+   WITH another (e.g., "how does Macquarie's holding affect Facebook's
+   arguments"), emit ONE sub-query per document. Use the ``case_name``
+   field for each.
+
+4. If the question is AGGREGATIVE across the corpus ("which cases are
+   cited by multiple docs"), emit one sub-query with
+   ``strategy="aggregative"`` and no filters.
+
+5. If the question is UNANSWERABLE from the corpus (PII asks, references
+   documents not in the directory), emit one sub-query with
+   ``strategy="hybrid"`` and no filters — let the retriever return low-
+   score results so the verifier can refuse downstream.
+
+SUB-QUERY SHAPE:
+
+For each sub-query, specify:
+  - text            : a SELF-CONTAINED question the retriever will embed.
+                      Do NOT say "the same topic as above" — rewrite the
+                      sub-question as if no context existed.
+  - case_name       : EXACT case_name from the directory, if scoping to one
+                      document. Leave null when not scoping.
+  - party_role      : one of petitioner | respondent | amicus_for_petitioner
+                      | amicus_for_respondent | court | sec — when scoping.
+                      Use NULL if the question doesn't require party scoping.
+  - doc_type        : supreme_court_opinion | district_court_opinion |
+                      petitioner_brief | respondent_brief |
+                      amicus_for_petitioner | amicus_for_respondent |
+                      sec_complaint | other — optional refinement.
+  - strategy        : "hybrid" (default) | "aggregative" | "multi_hop"
+  - rationale       : one sentence explaining why this sub-query exists.
+  - top_k           : 4-10 (higher for aggregative).
+
+SCOPING GUIDELINES:
+
+- Prefer ``case_name`` over ``party_role`` when you know the target document
+  (case_name pushes a precise filter; party_role is fuzzier).
+- Never invent a case_name. Copy it verbatim from the directory below.
+- If two documents share a case_name (e.g., petitioner brief + amicus brief
+  for the same case), use BOTH case_name AND party_role to disambiguate.
+
+Respond with STRUCTURED OUTPUT ONLY matching the QueryPlan schema.
 """

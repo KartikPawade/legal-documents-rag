@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS documents (
     mime_type        TEXT NOT NULL,
     page_count       INTEGER NOT NULL,
     schema_version   INTEGER NOT NULL,
+    doc_summary      TEXT NOT NULL DEFAULT '',
     metadata         JSONB NOT NULL,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -55,15 +56,24 @@ CREATE TABLE IF NOT EXISTS chunks (
     footnote_numbers INTEGER[] NOT NULL DEFAULT '{}',
     entities         JSONB NOT NULL DEFAULT '[]'::jsonb,
     citations        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    parent_chunk_id  TEXT,
+    chunk_level      INTEGER NOT NULL DEFAULT 0,
+    is_proposition   BOOLEAN NOT NULL DEFAULT false,
     schema_version   INTEGER NOT NULL
 );
 
 -- Idempotent migrations for pre-existing deployments.
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS has_footnote BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS footnote_numbers INTEGER[] NOT NULL DEFAULT '{}';
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS parent_chunk_id TEXT;
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS chunk_level INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS is_proposition BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS doc_summary TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS chunks_doc_id_idx ON chunks(doc_id);
 CREATE INDEX IF NOT EXISTS chunks_zone_idx   ON chunks(zone);
+CREATE INDEX IF NOT EXISTS chunks_parent_idx ON chunks(parent_chunk_id);
+CREATE INDEX IF NOT EXISTS chunks_level_idx  ON chunks(chunk_level);
 CREATE INDEX IF NOT EXISTS documents_case_name_idx  ON documents(case_name);
 CREATE INDEX IF NOT EXISTS documents_party_role_idx ON documents(party_role);
 """
@@ -102,11 +112,13 @@ class PostgresDocumentStore:
                     INSERT INTO documents
                       (doc_id, title, doc_type, party_role, case_name, case_number,
                        court, filing_date, jurisdiction, source_path, source_url,
-                       mime_type, page_count, schema_version, metadata, created_at)
+                       mime_type, page_count, schema_version, doc_summary,
+                       metadata, created_at)
                     VALUES
                       (:doc_id, :title, :doc_type, :party_role, :case_name, :case_number,
                        :court, :filing_date, :jurisdiction, :source_path, :source_url,
-                       :mime_type, :page_count, :schema_version, CAST(:metadata AS JSONB), :created_at)
+                       :mime_type, :page_count, :schema_version, :doc_summary,
+                       CAST(:metadata AS JSONB), :created_at)
                     ON CONFLICT (doc_id) DO UPDATE SET
                       title=EXCLUDED.title,
                       doc_type=EXCLUDED.doc_type,
@@ -121,6 +133,7 @@ class PostgresDocumentStore:
                       mime_type=EXCLUDED.mime_type,
                       page_count=EXCLUDED.page_count,
                       schema_version=EXCLUDED.schema_version,
+                      doc_summary=EXCLUDED.doc_summary,
                       metadata=EXCLUDED.metadata
                     """
                 ),
@@ -139,6 +152,7 @@ class PostgresDocumentStore:
                     "mime_type": md.mime_type,
                     "page_count": doc.page_count,
                     "schema_version": doc.schema_version,
+                    "doc_summary": md.doc_summary or "",
                     "metadata": json.dumps(md.extra or {}),
                     "created_at": doc.created_at,
                 },
@@ -153,12 +167,16 @@ class PostgresDocumentStore:
                           (chunk_id, doc_id, text, section_path, zone, page_start, page_end,
                            start_offset, end_offset, token_count, is_syllabus,
                            has_footnote, footnote_numbers,
-                           entities, citations, schema_version)
+                           entities, citations,
+                           parent_chunk_id, chunk_level, is_proposition,
+                           schema_version)
                         VALUES
                           (:chunk_id, :doc_id, :text, :section_path, :zone, :page_start, :page_end,
                            :start_offset, :end_offset, :token_count, :is_syllabus,
                            :has_footnote, :footnote_numbers,
-                           CAST(:entities AS JSONB), CAST(:citations AS JSONB), :schema_version)
+                           CAST(:entities AS JSONB), CAST(:citations AS JSONB),
+                           :parent_chunk_id, :chunk_level, :is_proposition,
+                           :schema_version)
                         """
                     ),
                     {
@@ -187,6 +205,9 @@ class PostgresDocumentStore:
                                 for c in ch.citations
                             ]
                         ),
+                        "parent_chunk_id": ch.parent_chunk_id,
+                        "chunk_level": ch.chunk_level,
+                        "is_proposition": ch.is_proposition,
                         "schema_version": ch.schema_version,
                     },
                 )
@@ -216,3 +237,52 @@ class PostgresDocumentStore:
             {"doc_id": r[0], "case_name": r[1], "case_number": r[2], "title": r[3]}
             for r in rows
         ]
+
+    async def fetch_chunks_by_ids(self, chunk_ids: list[str]) -> dict[str, dict]:
+        """Return a mapping of chunk_id → row dict for the given ids.
+
+        Used by the parent-expansion step in HybridRetriever: a child chunk's
+        ``parent_chunk_id`` points here so the synthesizer gets the broader
+        parent section for context.
+        """
+        if not chunk_ids:
+            return {}
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(
+                text(
+                    """
+                    SELECT c.chunk_id, c.doc_id, c.text, c.section_path, c.zone,
+                           c.page_start, c.page_end, c.start_offset, c.end_offset,
+                           c.token_count, c.is_syllabus, c.has_footnote,
+                           c.footnote_numbers, c.entities, c.citations,
+                           c.parent_chunk_id, c.chunk_level, c.is_proposition,
+                           c.schema_version,
+                           d.title, d.doc_type, d.party_role, d.case_name,
+                           d.case_number, d.court, d.filing_date, d.jurisdiction,
+                           d.source_path, d.source_url, d.mime_type, d.doc_summary
+                    FROM chunks c
+                    JOIN documents d ON d.doc_id = c.doc_id
+                    WHERE c.chunk_id = ANY(:ids)
+                    """
+                ),
+                {"ids": chunk_ids},
+            )).fetchall()
+        out: dict[str, dict] = {}
+        for r in rows:
+            out[r[0]] = {
+                "chunk_id": r[0], "doc_id": r[1], "text": r[2],
+                "section_path": r[3] or [], "zone": r[4],
+                "page_start": r[5], "page_end": r[6],
+                "start_offset": r[7], "end_offset": r[8],
+                "token_count": r[9], "is_syllabus": r[10],
+                "has_footnote": r[11], "footnote_numbers": list(r[12] or []),
+                "entities": r[13] or [], "citations": r[14] or [],
+                "parent_chunk_id": r[15], "chunk_level": r[16],
+                "is_proposition": r[17], "schema_version": r[18],
+                "title": r[19], "doc_type": r[20], "party_role": r[21],
+                "case_name": r[22], "case_number": r[23], "court": r[24],
+                "filing_date": r[25], "jurisdiction": r[26],
+                "source_path": r[27], "source_url": r[28],
+                "mime_type": r[29], "doc_summary": r[30] or "",
+            }
+        return out

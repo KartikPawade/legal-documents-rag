@@ -28,6 +28,9 @@ class QdrantChunkStore:
         self._collection = self._settings.qdrant.collection
         self._dim = self._settings.embedding.dimensions
         self._sparse_model = "Qdrant/bm42-all-minilm-l6-v2-attentions"
+        # Cached BM42 model instance — loading the ONNX weights on every call
+        # added 200–800ms p95 latency. Initialised lazily on first use.
+        self._sparse_model_instance: Any | None = None
 
     @classmethod
     async def connect(cls) -> QdrantChunkStore:
@@ -75,6 +78,10 @@ class QdrantChunkStore:
             # Joined form "Argument/B/3" — enables prefix-style filters for
             # planner-driven section_path hints.
             ("section_path_joined", rest.PayloadSchemaType.KEYWORD),
+            # Parent/child + proposition flags for small-to-big retrieval.
+            ("chunk_level", rest.PayloadSchemaType.INTEGER),
+            ("parent_chunk_id", rest.PayloadSchemaType.KEYWORD),
+            ("is_proposition", rest.PayloadSchemaType.BOOL),
         ]:
             await self._client.create_payload_index(
                 collection_name=self._collection,
@@ -95,7 +102,10 @@ class QdrantChunkStore:
             raise ValueError("chunks and vectors length mismatch")
 
         # Sparse vectors via fastembed (BM42).
-        sparse_vectors = await self._compute_sparse([c.text for c in chunks])
+        # Use embed_text (contextual prefix) for consistency with dense index.
+        sparse_vectors = await self._compute_sparse(
+            [c.embed_text or c.text for c in chunks], is_query=False
+        )
 
         points = []
         for chunk, dense, sparse in zip(chunks, dense_vectors, sparse_vectors, strict=True):
@@ -115,19 +125,27 @@ class QdrantChunkStore:
         )
 
     async def _compute_sparse(
-        self, texts: list[str]
+        self, texts: list[str], *, is_query: bool = False
     ) -> list[Any | None]:
         try:
             from fastembed import SparseTextEmbedding
         except ImportError:  # pragma: no cover
             return [None] * len(texts)
 
-        model = SparseTextEmbedding(model_name=self._sparse_model)
-        # fastembed is sync; iterate in-memory.
+        # Lazy-init: avoid reloading the ONNX model on every call.
+        if self._sparse_model_instance is None:
+            self._sparse_model_instance = SparseTextEmbedding(model_name=self._sparse_model)
+
         from qdrant_client.http import models as rest
 
+        # BM42 has asymmetric encodings: query_embed for queries, embed for documents.
+        embed_fn = (
+            self._sparse_model_instance.query_embed
+            if is_query
+            else self._sparse_model_instance.embed
+        )
         out: list[Any | None] = []
-        for emb in model.embed(texts):
+        for emb in embed_fn(texts):
             out.append(
                 rest.SparseVector(indices=emb.indices.tolist(), values=emb.values.tolist())
             )
@@ -159,7 +177,7 @@ class QdrantChunkStore:
         top_k: int,
         qdrant_filter=None,
     ) -> list[RetrievedChunk]:
-        sparse = await self._compute_sparse([query_text])
+        sparse = await self._compute_sparse([query_text], is_query=True)
         if not sparse or sparse[0] is None:
             return []
         resp = await self._client.query_points(
@@ -296,6 +314,11 @@ def _payload(chunk: Chunk) -> dict[str, Any]:
             {"kind": e.kind, "canonical": e.canonical, "resolved_id": e.resolved_id}
             for e in chunk.entities
         ],
+        # Parent/child + proposition flags for small-to-big retrieval.
+        "parent_chunk_id": chunk.parent_chunk_id,
+        "chunk_level": chunk.chunk_level,
+        "is_proposition": chunk.is_proposition,
+        "doc_summary": md.doc_summary or "",
     }
 
 
@@ -314,6 +337,7 @@ def _to_retrieved(point, *, dense_score=None, sparse_score=None) -> RetrievedChu
         jurisdiction=pl.get("jurisdiction"),
         source_path=pl.get("source_path"),
         mime_type="application/pdf",
+        doc_summary=pl.get("doc_summary") or "",
     )
     chunk = Chunk(
         chunk_id=pl["chunk_id"],
@@ -339,6 +363,9 @@ def _to_retrieved(point, *, dense_score=None, sparse_score=None) -> RetrievedChu
         ),
         metadata=md,
         schema_version=pl.get("schema_version", 1),
+        parent_chunk_id=pl.get("parent_chunk_id"),
+        chunk_level=pl.get("chunk_level", 0),
+        is_proposition=pl.get("is_proposition", False),
     )
     score = point.score if hasattr(point, "score") else 0.0
     return RetrievedChunk(

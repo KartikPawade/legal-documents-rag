@@ -44,23 +44,33 @@ async def verify(
 
     chunks_by_id = {rc.chunk.chunk_id: rc for rc in evidence}
 
-    # Cheap structural check first: every claim must cite at least one chunk
-    # that exists in the evidence pool.
+    # Strict structural check: EVERY cited chunk_id must exist in the pool.
+    # A single fabricated id fails the whole claim — partial credit masks
+    # hallucinated paragraph-number citations (see FACT-003 failure mode).
     structural: list[ClaimVerification] = []
     for idx, claim in enumerate(answer.claims):
-        missing = [cid for cid in claim.supporting_chunk_ids if cid not in chunks_by_id]
-        if missing or not claim.supporting_chunk_ids:
+        if not claim.supporting_chunk_ids:
             structural.append(
                 ClaimVerification(
                     claim_index=idx,
                     grounded=False,
-                    reason=f"missing_chunk_ids={missing or 'none cited'}",
+                    reason="no_chunk_ids_cited",
                 )
             )
         else:
-            structural.append(
-                ClaimVerification(claim_index=idx, grounded=True, reason=None)
-            )
+            missing = [cid for cid in claim.supporting_chunk_ids if cid not in chunks_by_id]
+            if missing:
+                structural.append(
+                    ClaimVerification(
+                        claim_index=idx,
+                        grounded=False,
+                        reason=f"fabricated_chunk_ids={missing}",
+                    )
+                )
+            else:
+                structural.append(
+                    ClaimVerification(claim_index=idx, grounded=True, reason=None)
+                )
 
     if not has_llm_credentials():
         # Offline: trust the structural check.
