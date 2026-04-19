@@ -43,7 +43,13 @@ services:
       - "8080:8080"
     env_file: .env
     environment:
+      # Inside the docker network we reach the sibling services by service name,
+      # not localhost. These override whatever is in the user's .env file.
       LEGAL_RAG__QDRANT__URL: http://qdrant:6333
       LEGAL_RAG__POSTGRES__DSN: postgresql+asyncpg://legal:legal@postgres:5432/legal_rag
+    volumes:
+      # Mount the corpus so `docker compose exec api python -m scripts.ingest_seed`
+      # finds data/raw/ inside the container.
+      - ./data:/app/data
     command: uvicorn legal_rag.app:app --host 0.0.0.0 --port 8080
     profiles: ["api"]
